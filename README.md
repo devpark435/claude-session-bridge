@@ -337,8 +337,9 @@ guaranteed clean slate on every wake.
 
 ### Configure and run
 
-A role is only auto-woken once it's set up — out of the box the spawner does
-nothing, so you opt in role by role:
+A role is auto-woken once it has a target — either a configured `cwd`, or a
+session record left behind by any bridged session that has run there before
+(hooks installed is enough; no explicit `spawner set` required):
 
 ```bash
 # tmux / auto drivers: just open the role's session inside tmux — its pane
