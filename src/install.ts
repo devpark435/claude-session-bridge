@@ -65,9 +65,21 @@ function readSettings(p: string): any {
   }
 }
 
+/**
+ * Does a hook command reference one of OUR scripts? Needles are anchored on
+ * the `hooks/<file>.js` path segment so foreign scripts whose names merely
+ * contain e.g. "session.js" (like `auth-session.js`) never match. Separators
+ * are normalized so Windows-style registered paths still match. Path-anchored
+ * matching is best-effort: a foreign hook literally at some ".../hooks/session.js"
+ * would still match — accepted residual risk.
+ */
+function commandMatches(cmd: string, needle: string): boolean {
+  return String(cmd || "").replace(/\\/g, "/").includes(needle);
+}
+
 function hasHookCommand(groups: any[] | undefined, needle: string): boolean {
   return (groups || []).some((g) =>
-    (g?.hooks || []).some((h: any) => String(h?.command || "").includes(needle)),
+    (g?.hooks || []).some((h: any) => commandMatches(h?.command, needle)),
   );
 }
 
@@ -79,11 +91,11 @@ export interface InstallResult {
   runtimeDir?: string;
 }
 
-/** Find the hook entry (if any) whose command contains `needle`, for in-place path updates. */
+/** Find the hook entry (if any) whose command matches `needle`, for in-place path updates. */
 function findHookEntry(groups: any[] | undefined, needle: string): any | undefined {
   for (const g of groups || []) {
     for (const h of g?.hooks || []) {
-      if (String(h?.command || "").includes(needle)) return h;
+      if (commandMatches(h?.command, needle)) return h;
     }
   }
   return undefined;
@@ -125,7 +137,7 @@ export function install(
   s.hooks ??= {};
   s.hooks.UserPromptSubmit ??= [];
   {
-    const entry = findHookEntry(s.hooks.UserPromptSubmit, "recv.js");
+    const entry = findHookEntry(s.hooks.UserPromptSubmit, "hooks/recv.js");
     if (!entry) {
       s.hooks.UserPromptSubmit.push({ hooks: [{ type: "command", command: `node ${recvJs}` }] });
       added.push("hooks.UserPromptSubmit (recv)");
@@ -137,7 +149,7 @@ export function install(
 
   if (!opts.noBlockGit) {
     s.hooks.PreToolUse ??= [];
-    const entry = findHookEntry(s.hooks.PreToolUse, "block-git.js");
+    const entry = findHookEntry(s.hooks.PreToolUse, "hooks/block-git.js");
     if (!entry) {
       s.hooks.PreToolUse.push({ matcher: "Bash", hooks: [{ type: "command", command: `node ${blockGitJs}` }] });
       added.push("hooks.PreToolUse (block-git)");
@@ -149,7 +161,7 @@ export function install(
 
   s.hooks.SessionStart ??= [];
   {
-    const entry = findHookEntry(s.hooks.SessionStart, "session.js");
+    const entry = findHookEntry(s.hooks.SessionStart, "hooks/session.js");
     if (!entry) {
       s.hooks.SessionStart.push({
         hooks: [{ type: "command", command: `node ${sessionJs} start` }],
@@ -163,7 +175,7 @@ export function install(
 
   s.hooks.SessionEnd ??= [];
   {
-    const entry = findHookEntry(s.hooks.SessionEnd, "session.js");
+    const entry = findHookEntry(s.hooks.SessionEnd, "hooks/session.js");
     if (!entry) {
       s.hooks.SessionEnd.push({
         hooks: [{ type: "command", command: `node ${sessionJs} end` }],
@@ -185,7 +197,8 @@ export interface UninstallResult {
   removed: string[];
 }
 
-const HOOK_NEEDLES = ["recv.js", "block-git.js", "session.js"] as const;
+// Path-anchored (see commandMatches) so foreign hooks like auth-session.js survive.
+const HOOK_NEEDLES = ["hooks/recv.js", "hooks/block-git.js", "hooks/session.js"] as const;
 
 /** Reverse of install(): remove our MCP server + hook entries, nothing else. */
 export function uninstall(opts: { configDir?: string; purge?: boolean } = {}): UninstallResult {
@@ -204,7 +217,7 @@ export function uninstall(opts: { configDir?: string; purge?: boolean } = {}): U
     const kept = groups.filter(
       (g: any) =>
         !(g?.hooks || []).some((h: any) =>
-          HOOK_NEEDLES.some((n) => String(h?.command || "").includes(n)),
+          HOOK_NEEDLES.some((n) => commandMatches(h?.command, n)),
         ),
     );
     if (kept.length !== groups.length) {
@@ -262,11 +275,11 @@ export function doctor(): Health {
     settings: p,
     distBuilt: existsSync(registeredServerPath || serverPath),
     mcpRegistered: !!s?.mcpServers?.["session-bridge"],
-    recvHook: hasHookCommand(s?.hooks?.UserPromptSubmit, "recv.js"),
-    blockGitHook: hasHookCommand(s?.hooks?.PreToolUse, "block-git.js"),
+    recvHook: hasHookCommand(s?.hooks?.UserPromptSubmit, "hooks/recv.js"),
+    blockGitHook: hasHookCommand(s?.hooks?.PreToolUse, "hooks/block-git.js"),
     sessionHooks:
-      hasHookCommand(s?.hooks?.SessionStart, "session.js") &&
-      hasHookCommand(s?.hooks?.SessionEnd, "session.js"),
+      hasHookCommand(s?.hooks?.SessionStart, "hooks/session.js") &&
+      hasHookCommand(s?.hooks?.SessionEnd, "hooks/session.js"),
     runtimeDir,
     runtimeVersion,
   };

@@ -43,7 +43,13 @@ writeFileSync(
   join(foreignDir, "settings.json"),
   JSON.stringify({
     mcpServers: { other: { command: "x" } },
-    hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: "other-hook" }] }] },
+    hooks: {
+      UserPromptSubmit: [{ hooks: [{ type: "command", command: "other-hook" }] }],
+      // foreign hook whose filename merely CONTAINS "session.js" — must survive
+      SessionStart: [
+        { hooks: [{ type: "command", command: "node /home/user/.claude/hooks/auth-session.js" }] },
+      ],
+    },
     theme: "dark",
   }),
 );
@@ -54,8 +60,12 @@ assert.ok(u.removed.length >= 4, `expected >=4 removals, got ${u.removed.length}
 assert.ok(after.mcpServers.other, "foreign MCP server must survive");
 assert.equal(after.mcpServers["session-bridge"], undefined);
 assert.ok(JSON.stringify(after.hooks).includes("other-hook"), "foreign hook must survive");
-assert.ok(!JSON.stringify(after.hooks).includes("recv.js"), "our recv hook removed");
-assert.ok(!JSON.stringify(after.hooks).includes("session.js"), "our session hooks removed");
+assert.ok(!JSON.stringify(after.hooks).includes("hooks/recv.js"), "our recv hook removed");
+assert.ok(!JSON.stringify(after.hooks).includes("hooks/session.js"), "our session hooks removed");
+assert.ok(
+  JSON.stringify(after.hooks).includes("auth-session.js"),
+  "foreign hook with a session.js-containing name must survive",
+);
 assert.equal(after.theme, "dark", "unrelated settings untouched");
 
 console.log("install-test: PASS");
