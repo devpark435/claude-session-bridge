@@ -316,6 +316,11 @@ The **driver** decides *how* a role is woken:
 | Uses `claude -p`? | Only when it falls back to resume/spawn | No | Yes | Yes |
 | Needs tmux? | No — uses it when a live pane is registered, works fine without | Yes | No | No |
 
+One rule `resume` shares with `auto`: neither ever resumes a session that is
+**currently open interactively** — resuming a live conversation from the side
+would clash with it, so those messages just arrive via the recv hook on that
+session's next turn.
+
 Analogy: **tmux** taps an employee already at their desk; **resume** calls a
 contractor back and hands them the file they left off on; **spawn** hires a new
 temp who starts from scratch every time. **auto** is the dispatcher — try the
