@@ -15,6 +15,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -171,6 +172,17 @@ export function getSessionPane(project: string, role: string): string | null {
   if (!existsSync(p)) return null;
   const v = readFileSync(p, "utf8").trim();
   return v || null;
+}
+
+/** Drop a role's pane registration entirely: record field AND legacy file. */
+export function forgetSessionPane(project: string, role: string): void {
+  updateSessionRecord(project, role, { tmuxPane: null });
+  const p = join(sessionsDir(project), `${role}.pane`);
+  try {
+    unlinkSync(p);
+  } catch {
+    // never existed — fine
+  }
 }
 
 /**

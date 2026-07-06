@@ -36,6 +36,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   busRoot,
+  forgetSessionPane,
   getCursor,
   getSessionPane,
   getSessionRecord,
@@ -153,11 +154,14 @@ function launchHeadless(
   if (opts.model) args.push("--model", opts.model);
   args.push("--disallowed-tools", ...cfg.denyTools); // variadic last; prompt via stdin
 
-  const child = spawn(cfg.command[0], args, {
-    cwd: opts.cwd,
-    env: { ...process.env, BRIDGE_PROJECT: project, BRIDGE_ROLE: role, BRIDGE_HOP: "0" },
-    stdio: ["pipe", "pipe", "inherit"],
-  });
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    BRIDGE_PROJECT: project,
+    BRIDGE_ROLE: role,
+    BRIDGE_HOP: "0",
+  };
+  delete env.BRIDGE_ADMIN; // a daemon started from an admin shell must not mint admin children
+  const child = spawn(cfg.command[0], args, { cwd: opts.cwd, env, stdio: ["pipe", "pipe", "inherit"] });
   let out = "";
   child.stdout!.on("data", (c) => (out += c));
   child.stdin!.write(cfg.prompt);
@@ -237,7 +241,7 @@ function pickWake(
       // legacy "tmux" keeps its blind-nudge behavior; "auto" verifies first
       if (cfg.driver === "tmux" || paneAlive(cfg, target))
         return { kind: "tmux", target };
-      updateSessionRecord(project, role, { tmuxPane: null }); // dead pane: forget it
+      forgetSessionPane(project, role); // dead pane: drop record field and legacy file
     }
     if (cfg.driver === "tmux")
       return {
