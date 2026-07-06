@@ -14,6 +14,7 @@ function readStdin(): Promise<string> {
     let d = "";
     process.stdin.on("data", (c) => (d += c));
     process.stdin.on("end", () => resolve(d));
+    process.stdin.on("error", () => resolve(""));
     setTimeout(() => resolve(d), 2000).unref();
   });
 }
@@ -41,4 +42,6 @@ async function main(): Promise<void> {
   });
 }
 
-main().then(() => process.exit(0));
+main()
+  .catch(() => {})
+  .then(() => process.exit(0));
