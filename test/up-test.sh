@@ -81,6 +81,19 @@ grep -q "backend" "$WORK/err.out" || fail "unknown-role message must list roles"
 grep -q "up backend" "$WORK/list.out" || fail "bare up must list 'up backend'"
 grep -q "up web" "$WORK/list.out" || fail "bare up must list 'up web'"
 
+# unsafe role name (shell metacharacters) -> rejected before any launch
+mkdir -p "$WORK/evil"
+cat > "$WORK/evil/.bridge.json" <<EOF
+{ "project": "evil", "roles": {
+  "bad;rm": { "cwd": "." },
+  "ok":     { "cwd": "." }
+} }
+EOF
+( cd "$WORK/evil" && env -u TMUX $CLI up ) >"$WORK/evil.out" 2>&1 && fail "bare up with unsafe role must exit non-zero"
+grep -q "unsafe role name" "$WORK/evil.out" || fail "bare up must report unsafe role name"
+( cd "$WORK/evil" && $CLI up ok ) >"$WORK/evil2.out" 2>&1 && fail "role launch with unsafe sibling must exit non-zero"
+grep -q "unsafe role name" "$WORK/evil2.out" || fail "role launch must report unsafe role name"
+
 rm -rf "$WORK"
 [ $RC -eq 0 ] && echo "RESULT: PASS — up injects env, fills config, lists roles."
 exit $RC

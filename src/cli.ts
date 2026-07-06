@@ -123,6 +123,17 @@ switch (cmd) {
       process.exit(1);
     }
 
+    // Role names reach a tmux shell command line below — reject anything from
+    // the repo-committed .bridge.json that could smuggle in shell syntax.
+    const SAFE_ROLE = /^[A-Za-z0-9._-]+$/;
+    const badRoles = Object.keys(bf.roles).filter((n) => !SAFE_ROLE.test(n));
+    if (badRoles.length > 0) {
+      process.stderr.write(
+        `unsafe role name(s) in .bridge.json: ${badRoles.join(", ")} — use only letters, digits, ., _, -\n`,
+      );
+      process.exit(1);
+    }
+
     if (!role) {
       const names = Object.keys(bf.roles);
       if (names.length === 0) {
@@ -135,7 +146,7 @@ switch (cmd) {
         for (const name of names) {
           spawnSync(
             "tmux",
-            ["split-window", "-c", bf.roles[name].cwd!, `node ${self} up ${name}`],
+            ["split-window", "-c", bf.roles[name].cwd!, `node "${self}" up ${name}`],
             { stdio: "inherit" },
           );
         }
