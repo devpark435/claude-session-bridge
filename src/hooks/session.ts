@@ -35,7 +35,7 @@ async function main(): Promise<void> {
     // malformed/absent stdin: still register liveness below
   }
   updateSessionRecord(me.project, me.role, {
-    sessionId: input.session_id || null,
+    ...(input.session_id ? { sessionId: input.session_id } : {}),
     cwd: input.cwd || process.cwd(),
     tmuxPane: process.env.TMUX_PANE?.trim() || null,
     live: true,

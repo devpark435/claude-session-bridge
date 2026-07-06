@@ -32,7 +32,7 @@ import {
 
 const me = identity();
 register(me);
-registerSession(me); // record tmux pane (if any) for the spawner's tmux driver
+registerSession(me); // record this session's full state (cwd/live/pane) for the spawner
 
 // Config-write tools are gated: only sessions launched with BRIDGE_ADMIN=1 may
 // change automation settings. Auto-driven (spawned/woken) sessions don't have

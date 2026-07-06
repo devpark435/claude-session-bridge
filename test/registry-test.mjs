@@ -44,6 +44,16 @@ r = getSessionRecord("proj", "web");
 assert.equal(r.live, false);
 assert.equal(r.sessionId, "abc-123"); // the whole point: closed sessions stay resumable
 
+// degraded start (no session_id in stdin) must NOT delete the stored sessionId
+const degradedStart = spawnSync("node", ["dist/hooks/session.js", "start"], {
+  env,
+  input: "{}",
+});
+assert.equal(degradedStart.status, 0, String(degradedStart.stderr));
+r = getSessionRecord("proj", "web");
+assert.equal(r.sessionId, "abc-123");
+assert.equal(r.live, true);
+
 // non-bridged session: silent no-op
 const noop = spawnSync("node", ["dist/hooks/session.js", "start"], {
   env: { ...process.env, BRIDGE_PROJECT: "", BRIDGE_ROLE: "" },

@@ -130,7 +130,8 @@ switch (cmd) {
         `  ${mark(h.mcpRegistered)} MCP server registered\n` +
         `  ${mark(h.recvHook)} receive hook (UserPromptSubmit)\n` +
         `  ${mark(h.blockGitHook)} block-git hook (PreToolUse)\n` +
-        (h.mcpRegistered && h.recvHook
+        `  ${mark(h.sessionHooks)} session registry hooks (SessionStart/SessionEnd)\n` +
+        (h.mcpRegistered && h.recvHook && h.sessionHooks
           ? "  → ready."
           : `  → run \`session-bridge install\` (in THIS session, so it targets ${activeConfigDir()}).`),
     );

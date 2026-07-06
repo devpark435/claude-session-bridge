@@ -3,9 +3,9 @@
  *
  * Watches the bus. When a sibling delivers new messages to a role's inbox, it
  * WAKES that role so it acts on them — enabling automatic backend<->frontend
- * ping-pong. Two drivers:
+ * ping-pong. Four drivers:
  *
- *  - "tmux" (default): drive the role's LIVE interactive session via
+ *  - "tmux": drive the role's LIVE interactive session via
  *    `tmux send-keys`. Orchestrates already-open sessions and does NOT use
  *    `claude -p`. The session's recv hook injects the new messages on that turn.
  *  - "spawn": launch a fresh headless `claude -p` per event.
