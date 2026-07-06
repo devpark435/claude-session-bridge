@@ -15,6 +15,7 @@ const distDir = dirname(fileURLToPath(import.meta.url)); // this file lives in d
 const serverPath = join(distDir, "server.js");
 const recvHookPath = join(distDir, "hooks", "recv.js");
 const blockGitPath = join(distDir, "hooks", "block-git.js");
+const sessionHookPath = join(distDir, "hooks", "session.js");
 
 export function activeConfigDir(): string {
   return process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
@@ -75,6 +76,22 @@ export function install(opts: { configDir?: string; noBlockGit?: boolean } = {})
     } else already.push("hooks.PreToolUse (block-git)");
   }
 
+  s.hooks.SessionStart ??= [];
+  if (!hasHookCommand(s.hooks.SessionStart, "session.js")) {
+    s.hooks.SessionStart.push({
+      hooks: [{ type: "command", command: `node ${sessionHookPath} start` }],
+    });
+    added.push("hooks.SessionStart (registry)");
+  } else already.push("hooks.SessionStart (registry)");
+
+  s.hooks.SessionEnd ??= [];
+  if (!hasHookCommand(s.hooks.SessionEnd, "session.js")) {
+    s.hooks.SessionEnd.push({
+      hooks: [{ type: "command", command: `node ${sessionHookPath} end` }],
+    });
+    added.push("hooks.SessionEnd (registry)");
+  } else already.push("hooks.SessionEnd (registry)");
+
   writeFileSync(p, JSON.stringify(s, null, 2) + "\n");
   return { configDir: dir, settings: p, added, alreadyPresent: already };
 }
@@ -87,6 +104,7 @@ export interface Health {
   mcpRegistered: boolean;
   recvHook: boolean;
   blockGitHook: boolean;
+  sessionHooks: boolean;
 }
 
 export function doctor(): Health {
@@ -103,5 +121,8 @@ export function doctor(): Health {
     mcpRegistered: !!s?.mcpServers?.["session-bridge"],
     recvHook: hasHookCommand(s?.hooks?.UserPromptSubmit, "recv.js"),
     blockGitHook: hasHookCommand(s?.hooks?.PreToolUse, "block-git.js"),
+    sessionHooks:
+      hasHookCommand(s?.hooks?.SessionStart, "session.js") &&
+      hasHookCommand(s?.hooks?.SessionEnd, "session.js"),
   };
 }
