@@ -29,6 +29,7 @@
     "test:registry": "BRIDGE_ROOT=$(mktemp -d) node test/registry-test.mjs",
     "test:prompts": "BRIDGE_ROOT=$(mktemp -d) node test/prompts-test.mjs",
     "test:project": "BRIDGE_ROOT=$(mktemp -d) node test/project-test.mjs",
+    "test:up": "bash test/up-test.sh",
     "test:spawner": "bash test/spawner-test.sh",
     "test:resume": "bash test/resume-test.sh",
     "test:tmux": "bash test/tmux-test.sh",

@@ -5,6 +5,7 @@
  * Identity comes from BRIDGE_PROJECT / BRIDGE_ROLE in the environment, e.g.
  *   BRIDGE_PROJECT=myapp BRIDGE_ROLE=cli session-bridge recv
  */
+import { spawn, spawnSync } from "node:child_process";
 import { busRoot, identity, listRoles, recv, register, send, tail } from "./bus.js";
 import {
   configPath,
@@ -16,6 +17,7 @@ import {
 } from "./config.js";
 import { run as runSpawner } from "./spawner.js";
 import { activeConfigDir, doctor, install } from "./install.js";
+import { loadBridgeFile } from "./project.js";
 
 function usage(): never {
   process.stderr.write(
@@ -29,6 +31,10 @@ Usage (set BRIDGE_PROJECT and BRIDGE_ROLE first):
   session-bridge peek                   Read unread messages without consuming
   session-bridge tail [limit]           Show recent inbox messages (default 50)
   session-bridge root                   Print the bus root directory
+
+Start sessions (reads .bridge.json in this repo — see README):
+  session-bridge up <role> [--admin]    Launch claude as <role> (env injected)
+  session-bridge up                     In tmux: one pane per role. Else: list commands
 
 Setup (targets the ACTIVE config dir — $CLAUDE_CONFIG_DIR or ~/.claude):
   session-bridge install [--no-block-git] [--config-dir <dir>]
@@ -102,6 +108,86 @@ switch (cmd) {
     register(me);
     const limit = rest[0] ? parseInt(rest[0], 10) : 50;
     out({ messages: tail(me.project, me.role, limit) });
+    break;
+  }
+  case "up": {
+    const admin = rest.includes("--admin");
+    const role = rest.find((a) => !a.startsWith("--"));
+    const bf = loadBridgeFile();
+    if (!bf) {
+      process.stderr.write(
+        `No .bridge.json found (searched from ${process.cwd()} upward).\n` +
+          `Create one in your repo root, e.g.:\n` +
+          `  { "project": "shop", "roles": { "backend": { "cwd": "." }, "web": { "cwd": "../shop-web" } } }\n`,
+      );
+      process.exit(1);
+    }
+
+    if (!role) {
+      const names = Object.keys(bf.roles);
+      if (names.length === 0) {
+        process.stderr.write(`.bridge.json has no roles.\n`);
+        process.exit(1);
+      }
+      if (process.env.TMUX) {
+        // one new pane per role; the user's current pane is left alone
+        const self = process.argv[1]; // dist/cli.js
+        for (const name of names) {
+          spawnSync(
+            "tmux",
+            ["split-window", "-c", bf.roles[name].cwd!, `node ${self} up ${name}`],
+            { stdio: "inherit" },
+          );
+        }
+        spawnSync("tmux", ["select-layout", "tiled"], { stdio: "ignore" });
+        out({ ok: true, project: bf.project, panes: names });
+      } else {
+        out(
+          `Project '${bf.project}' — run each role in its own terminal:\n` +
+            names.map((n) => `  session-bridge up ${n}`).join("\n"),
+        );
+      }
+      break;
+    }
+
+    const rc = bf.roles[role];
+    if (!rc) {
+      process.stderr.write(
+        `role '${role}' is not in .bridge.json (roles: ${Object.keys(bf.roles).join(", ")}).\n`,
+      );
+      process.exit(1);
+    }
+
+    // Reflect the declaration into the spawner config, but never overwrite
+    // explicit global settings (existing values win).
+    let cfg = loadConfig();
+    const existing = cfg.projects[bf.project]?.roles?.[role] ?? {};
+    if (!existing.cwd && rc.cwd) cfg = setRoleField(cfg, bf.project, role, "cwd", rc.cwd);
+    if (!existing.model && rc.model) cfg = setRoleField(cfg, bf.project, role, "model", rc.model);
+    if (!existing.permissionMode && rc.permissionMode)
+      cfg = setRoleField(cfg, bf.project, role, "permissionMode", rc.permissionMode);
+    saveConfig(cfg);
+
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      BRIDGE_PROJECT: bf.project,
+      BRIDGE_ROLE: role,
+    };
+    if (admin) env.BRIDGE_ADMIN = "1";
+
+    // BRIDGE_CLAUDE_CMD: test hook / custom launcher ("node /stub.mjs" ok)
+    const [cmd0, ...cmdArgs] = (process.env.BRIDGE_CLAUDE_CMD || "claude").split(" ");
+    const child = spawn(cmd0, cmdArgs, {
+      cwd: rc.cwd,
+      env,
+      stdio: "inherit",
+      shell: process.platform === "win32",
+    });
+    child.on("exit", (code) => process.exit(code ?? 0));
+    child.on("error", (err) => {
+      process.stderr.write(`failed to launch '${cmd0}': ${err.message}\n`);
+      process.exit(1);
+    });
     break;
   }
   case "install": {
