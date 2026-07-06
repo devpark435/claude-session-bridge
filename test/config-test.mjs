@@ -4,6 +4,8 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { DEFAULT_CONFIG, setGlobals } from "../dist/config.js";
+import assert from "node:assert";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const serverPath = join(here, "..", "dist", "server.js");
@@ -65,5 +67,23 @@ check("disk: backend cwd persisted", disk.projects.shop.roles.backend.cwd === "/
 
 await plain.close();
 await admin.close();
+
+// v0.2: driver enum + stale threshold
+{
+  const cfg = structuredClone(DEFAULT_CONFIG);
+  assert.equal(cfg.driver, "auto");
+  assert.equal(cfg.staleSessionHours, 24);
+
+  const ok = setGlobals(structuredClone(DEFAULT_CONFIG), { driver: "resume" });
+  assert.equal(ok.applied.driver, "resume");
+
+  const bad = setGlobals(structuredClone(DEFAULT_CONFIG), { driver: "bogus" });
+  assert.ok(bad.rejected.some((x) => String(x).startsWith("driver")));
+
+  const stale = setGlobals(structuredClone(DEFAULT_CONFIG), { staleSessionHours: 6 });
+  assert.equal(stale.applied.staleSessionHours, 6);
+  console.log("config-test v0.2 additions: PASS");
+}
+
 console.log(failed === 0 ? "\nALL PASSED" : `\n${failed} FAILED`);
 process.exit(failed === 0 ? 0 : 1);

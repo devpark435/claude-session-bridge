@@ -27,11 +27,14 @@ export interface SpawnerConfig {
   enabled: boolean;
   /**
    * How a role is woken on a new message:
-   *  - "tmux"  (default): drive the role's LIVE session via `tmux send-keys`.
-   *            Orchestrates already-open sessions; does not use `claude -p`.
-   *  - "spawn": launch a fresh headless `claude -p` per event.
+   *  - "auto" (default): live tmux pane -> tmux nudge; else a stored session
+   *    id -> headless resume (context preserved); else fresh spawn, whose new
+   *    session id is stored so the NEXT wake resumes.
+   *  - "tmux": drive the role's LIVE session via `tmux send-keys` only.
+   *  - "resume": headless `claude -p --resume` only (spawn fallback when no id).
+   *  - "spawn": always launch a fresh headless `claude -p` per event.
    */
-  driver: "tmux" | "spawn";
+  driver: "tmux" | "spawn" | "resume" | "auto";
   /** argv prefix for tmux (override for tests). */
   tmuxCommand: string[];
   /** A new auto-wake resets the per-project loop counter if the project has
@@ -39,6 +42,9 @@ export interface SpawnerConfig {
   idleResetSeconds: number;
   /** tmux driver: don't re-nudge the same role within this many seconds. */
   cooldownSeconds: number;
+  /** A live-but-idle session record older than this is treated as stale
+   *  (crashed/never closed), so the resume driver may take it. */
+  staleSessionHours: number;
   /** tmux driver: the line typed into the live session to make it take a turn.
    *  The recv hook injects the actual messages; this is just the trigger. */
   nudgePrompt: string;
@@ -63,10 +69,11 @@ export interface SpawnerConfig {
 
 export const DEFAULT_CONFIG: SpawnerConfig = {
   enabled: true,
-  driver: "tmux",
+  driver: "auto",
   tmuxCommand: ["tmux"],
   idleResetSeconds: 45,
   cooldownSeconds: 8,
+  staleSessionHours: 24,
   nudgePrompt:
     "A sibling session sent you new messages via the session bridge (injected " +
     "above). Act on them in your part of the codebase, and share results with " +
@@ -204,6 +211,7 @@ const GLOBAL_KEYS = [
   "nudgePrompt",
   "denyTools",
   "defaultOffRoles",
+  "staleSessionHours",
 ] as const;
 
 /** Merge allowed top-level automation settings; reports rejected keys. */
@@ -218,8 +226,11 @@ export function setGlobals(
       rejected.push(k);
       continue;
     }
-    if (k === "driver" && v !== "tmux" && v !== "spawn") {
-      rejected.push(`driver(must be tmux|spawn)`);
+    if (
+      k === "driver" &&
+      v !== "tmux" && v !== "spawn" && v !== "resume" && v !== "auto"
+    ) {
+      rejected.push("driver(must be tmux|spawn|resume|auto)");
       continue;
     }
     (cfg as unknown as Record<string, unknown>)[k] = v;
