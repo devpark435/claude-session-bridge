@@ -35,6 +35,7 @@ loop guards) and change every setting from inside Claude.
 - [How to picture it](#how-to-picture-it)
 - [Requirements](#requirements)
 - [Install (one time)](#install-one-time)
+- [Starting sessions with `.bridge.json` + `up`](#starting-sessions-with-bridgejson--up)
 - [Connect two sessions](#connect-two-sessions)
   - [Two ways to set the variables](#two-ways-to-set-the-variables)
   - [Using tmux](#using-tmux)
@@ -91,31 +92,34 @@ name *is* connecting them.
 You do this **once.** Afterward you never edit these files again — the only
 thing that changes per session is two environment variables (explained next).
 
-**1. Get the code and build it.**
+**Recommended: install via `npx`, no clone needed.** Run this **inside a
+Claude Code session** (so it targets that session's config dir — see the
+note below):
 
 ```bash
-git clone <this-repo-url> claude-session-bridge-mcp
-cd claude-session-bridge-mcp
-npm install
-npm run build
+npx claude-session-bridge install    # registers the MCP server + hooks
+session-bridge doctor                # verify what's set up, and where
 ```
 
-**2. Register the bridge.** Run this **inside a Claude Code session** (so it
-targets that session's config dir — see the note):
+`install` copies the package runtime to `~/.claude/bridge/runtime/<version>/`
+and registers *that* path in settings.json — not the npx cache, which npm
+prunes periodically and would silently break the MCP server. It also merges
+the **receive** hook, the **block-git** hook (blocks `git commit`/`push`/
+`reset`), and a **SessionStart/SessionEnd** hook pair (records this session's
+live status, cwd, tmux pane, and session id — so the `resume`/`auto` drivers
+know what to wake later) into your active settings.json — idempotently,
+without touching your other settings. Add `--no-block-git` if you *want*
+sessions to commit on their own.
+
+To remove everything `install` added:
 
 ```bash
-npm link                  # optional: puts `session-bridge` on PATH
-session-bridge install    # registers the MCP server + hooks
-session-bridge doctor     # verify what's set up, and where
+session-bridge uninstall              # removes our MCP server + hook entries only
+session-bridge uninstall --purge --yes  # also wipes the bus: messages, session registry, runtime copies
 ```
 
-`install` merges the MCP server, the **receive** hook, the **block-git** hook
-(blocks `git commit`/`push`/`reset`), and a **SessionStart/SessionEnd** hook
-pair (records this session's live status, cwd, tmux pane, and session id — so
-the `resume`/`auto` drivers know what to wake later) into your active
-settings.json — idempotently, without touching your other settings. Add
-`--no-block-git` if you *want* sessions to commit on their own. (If
-`session-bridge` isn't on your `PATH`, run `node /ABSOLUTE/PATH/dist/cli.js install`.)
+`uninstall` leaves every other setting untouched — it only strips entries it
+recognizes as its own.
 
 > **Work accounts / multiple profiles.** Claude Code reads
 > `$CLAUDE_CONFIG_DIR/settings.json` when that env var is set (common for a
@@ -124,6 +128,26 @@ settings.json — idempotently, without touching your other settings. Add
 > Running `session-bridge install` **inside a session of a given profile**
 > targets the correct file automatically. Run it once per profile. Check with
 > `session-bridge doctor`, which prints the active config dir.
+
+<details>
+<summary>Developer / contributor install (clone + build, no runtime copy)</summary>
+
+If you're working on this repo itself, install from your local checkout
+instead so settings.json points at your `dist/`, not a copied runtime:
+
+```bash
+git clone <this-repo-url> claude-session-bridge-mcp
+cd claude-session-bridge-mcp
+npm install
+npm run build
+npm link                          # optional: puts `session-bridge` on PATH
+session-bridge install --no-copy  # registers this repo's dist/ directly
+session-bridge doctor
+```
+
+`--no-copy` is also the flag `install` uses internally when it detects a dev
+checkout without a published version to copy from.
+</details>
 
 <details>
 <summary>Manual settings.json (if you'd rather edit by hand)</summary>
@@ -154,6 +178,51 @@ Add to the right settings.json (replace `/ABSOLUTE/PATH`):
 
 All hooks no-op safely in non-bridged sessions, so they're fine installed
 globally. That's the whole setup.
+
+---
+
+## Starting sessions with `.bridge.json` + `up`
+
+Setting `BRIDGE_PROJECT`/`BRIDGE_ROLE` by hand (next section) works anywhere,
+but if your roles always live in the same repo paths, declare them once and
+let `up` do the typing. Drop a `.bridge.json` in your repo root:
+
+```json
+{
+  "project": "shop",
+  "roles": {
+    "backend": { "cwd": "." },
+    "web": { "cwd": "../shop-web", "model": "sonnet" }
+  }
+}
+```
+
+`cwd` is resolved relative to the `.bridge.json` location (a role without it
+runs in that same directory); `model` and `permissionMode` are optional and
+seed the spawner's per-role config the first time `up` runs that role.
+Discovery walks up from your current directory like git does, so `up` works
+from anywhere inside the repo.
+
+Launch one role:
+
+```bash
+session-bridge up backend          # spawns `claude` with BRIDGE_PROJECT/BRIDGE_ROLE set
+session-bridge up backend --admin  # same, but grants BRIDGE_ADMIN=1 (can change spawner settings)
+```
+
+Launch every declared role at once:
+
+```bash
+session-bridge up
+```
+
+Inside tmux, this splits one new pane per role (your current pane is left
+alone) and tiles the layout — each pane's session auto-registers via the
+SessionStart hook. Outside tmux, it just lists the `session-bridge up <role>`
+commands to run in your own terminals.
+
+The env-var method below still works and is the right choice when roles
+don't map to fixed local paths (e.g. spawned/remote checkouts).
 
 ---
 

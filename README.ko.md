@@ -33,6 +33,7 @@ API를 바꾸면, 그 결과를 손으로 복사해서 frontend 세션에 붙여
 - [어떻게 그려보면 좋을까](#어떻게-그려보면-좋을까)
 - [필요한 것](#필요한-것)
 - [설치 (한 번만)](#설치-한-번만)
+- [`.bridge.json` + `up`으로 세션 시작하기](#bridgejson--up으로-세션-시작하기)
 - [두 세션 연결하기](#두-세션-연결하기)
   - [변수를 설정하는 두 가지 방법](#변수를-설정하는-두-가지-방법)
   - [tmux 사용하기](#tmux-사용하기)
@@ -87,29 +88,34 @@ API를 바꾸면, 그 결과를 손으로 복사해서 frontend 세션에 붙여
 이 작업은 **한 번만** 합니다. 그 이후로는 이 파일들을 다시 편집할 일이
 없습니다 — 세션마다 바뀌는 것은 환경 변수 두 개뿐입니다(다음 섹션에서 설명).
 
-**1. 코드를 받아서 빌드합니다.**
+**권장: `npx`로 설치 — clone 필요 없음.** 이 명령은 **Claude Code 세션 안에서**
+실행하세요(그래야 해당 세션의 설정 디렉터리를 대상으로 동작합니다 — 아래
+참고 사항을 보세요):
 
 ```bash
-git clone <this-repo-url> claude-session-bridge-mcp
-cd claude-session-bridge-mcp
-npm install
-npm run build
+npx claude-session-bridge install    # MCP 서버 + 훅을 등록
+session-bridge doctor                # 무엇이, 어디에 설정되었는지 확인
 ```
 
-**2. 브리지를 등록합니다.** 이 명령은 **Claude Code 세션 안에서** 실행하세요
-(그래야 해당 세션의 설정 디렉터리를 대상으로 동작합니다 — 아래 참고 사항을 보세요):
+`install`은 패키지 런타임을 `~/.claude/bridge/runtime/<version>/`에 복사하고
+settings.json에는 *그 경로*를 등록합니다 — npx 캐시가 아닙니다. npx 캐시는
+npm이 주기적으로 정리하기 때문에 그걸 등록하면 MCP 서버가 조용히 망가집니다.
+또한 **수신(receive)** 훅, **block-git** 훅(`git commit`/`push`/`reset`을
+차단), 그리고 **SessionStart/SessionEnd** 훅 쌍(이 세션의 생존 상태·cwd·tmux
+pane·session id를 기록해 `resume`/`auto` 드라이버가 나중에 무엇을 깨울지
+알게 함)을 여러분의 활성 settings.json에 병합합니다 — 멱등적으로, 다른 설정은
+건드리지 않고요. 세션이 스스로 커밋하기를 *원한다면* `--no-block-git`을
+붙이세요.
+
+`install`이 추가한 것을 전부 제거하려면:
 
 ```bash
-npm link                  # 선택 사항: `session-bridge`를 PATH에 등록
-session-bridge install    # MCP 서버 + 훅을 등록
-session-bridge doctor     # 무엇이, 어디에 설정되었는지 확인
+session-bridge uninstall                # 우리 MCP 서버 + 훅 항목만 제거
+session-bridge uninstall --purge --yes  # 버스 전체도 삭제: 메시지, 세션 레지스트리, 복사된 런타임
 ```
 
-`install`은 MCP 서버, **수신(receive)** 훅, 그리고 **block-git** 훅
-(`git commit`/`push`/`reset`을 차단)을 여러분의 활성 settings.json에 병합합니다 —
-멱등적으로(여러 번 실행해도 안전하게), 다른 설정은 건드리지 않고요. 세션이
-스스로 커밋하기를 *원한다면* `--no-block-git`을 붙이세요. (`session-bridge`가
-`PATH`에 없으면 `node /ABSOLUTE/PATH/dist/cli.js install`을 실행하세요.)
+`uninstall`은 자신이 추가한 것으로 인식하는 항목만 지우고 나머지 설정은
+그대로 둡니다.
 
 > **업무용 계정 / 여러 프로필.** Claude Code는 `CLAUDE_CONFIG_DIR` 환경 변수가
 > 설정되어 있으면 `$CLAUDE_CONFIG_DIR/settings.json`을 읽고(별도의 업무용 로그인에서
@@ -118,6 +124,26 @@ session-bridge doctor     # 무엇이, 어디에 설정되었는지 확인
 > 거죠. 특정 프로필의 **세션 안에서** `session-bridge install`을 실행하면 알아서
 > 올바른 파일을 대상으로 동작합니다. 프로필마다 한 번씩 실행하세요. 활성 설정
 > 디렉터리를 출력해 주는 `session-bridge doctor`로 확인하세요.
+
+<details>
+<summary>개발자 / 기여자용 설치 (clone + build, 런타임 복사 없음)</summary>
+
+이 저장소 자체를 작업 중이라면, settings.json이 복사된 런타임이 아니라
+로컬 checkout의 `dist/`를 가리키도록 이렇게 설치하세요:
+
+```bash
+git clone <this-repo-url> claude-session-bridge-mcp
+cd claude-session-bridge-mcp
+npm install
+npm run build
+npm link                          # 선택 사항: `session-bridge`를 PATH에 등록
+session-bridge install --no-copy  # 이 저장소의 dist/를 직접 등록
+session-bridge doctor
+```
+
+`--no-copy`는 `install`이 배포된 버전 없이 개발 checkout임을 감지했을 때
+내부적으로 쓰는 플래그와 동일합니다.
+</details>
 
 <details>
 <summary>수동 settings.json (직접 손으로 편집하고 싶다면)</summary>
@@ -148,6 +174,52 @@ session-bridge doctor     # 무엇이, 어디에 설정되었는지 확인
 
 모든 훅은 브리지에 연결되지 않은 세션에서는 아무 동작도 하지 않고 안전하게
 넘어가므로, 전역으로 설치해 두어도 괜찮습니다. 설정은 이게 전부입니다.
+
+---
+
+## `.bridge.json` + `up`으로 세션 시작하기
+
+`BRIDGE_PROJECT`/`BRIDGE_ROLE`을 직접 손으로 설정하는 방법(다음 섹션)은
+어디서든 통하지만, 역할들이 항상 같은 저장소 경로에 있다면 한 번만
+선언해 두고 `up`이 타이핑을 대신하게 할 수 있습니다. 저장소 루트에
+`.bridge.json`을 두세요:
+
+```json
+{
+  "project": "shop",
+  "roles": {
+    "backend": { "cwd": "." },
+    "web": { "cwd": "../shop-web", "model": "sonnet" }
+  }
+}
+```
+
+`cwd`는 `.bridge.json` 위치를 기준으로 해석됩니다(`cwd`가 없는 역할은
+그 디렉터리 자체에서 실행됩니다). `model`과 `permissionMode`는 선택 사항이며
+`up`이 그 역할을 처음 실행할 때 스포너의 역할별 설정 값을 채웁니다. 탐색은
+git처럼 현재 디렉터리에서 위로 올라가며 찾으므로, `up`은 저장소 안 어디서
+실행해도 동작합니다.
+
+역할 하나를 실행:
+
+```bash
+session-bridge up backend          # BRIDGE_PROJECT/BRIDGE_ROLE을 설정해 `claude`를 실행
+session-bridge up backend --admin  # 동일하지만 BRIDGE_ADMIN=1 부여(스포너 설정 변경 가능)
+```
+
+선언된 역할 전부를 한 번에 실행:
+
+```bash
+session-bridge up
+```
+
+tmux 안에서는 역할마다 새 pane을 하나씩 분할하고(현재 pane은 그대로 둠)
+레이아웃을 타일 형태로 정리합니다 — 각 pane의 세션은 SessionStart 훅을 통해
+자동 등록됩니다. tmux 밖에서는 각자의 터미널에서 실행할
+`session-bridge up <role>` 명령들을 나열해 줍니다.
+
+아래의 환경 변수 방식도 여전히 동작하며, 역할이 고정된 로컬 경로에 매핑되지
+않는 경우(예: 스폰되거나 원격에 있는 checkout)에는 이 방식이 맞습니다.
 
 ---
 

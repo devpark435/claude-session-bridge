@@ -24,6 +24,7 @@
 - [如何想象它](#如何想象它)
 - [环境要求](#环境要求)
 - [安装（一次性）](#安装一次性)
+- [用 `.bridge.json` + `up` 启动会话](#用-bridgejson--up-启动会话)
 - [连接两个会话](#连接两个会话)
   - [设置变量的两种方式](#设置变量的两种方式)
   - [使用 tmux](#使用-tmux)
@@ -73,26 +74,43 @@
 
 这件事你只做**一次。** 之后你再也不用编辑这些文件——每个会话唯一会变的就是两个环境变量（下文会讲）。
 
-**1. 获取代码并构建它。**
+**推荐：用 `npx` 安装——无需 clone。** 请**在一个 Claude Code 会话内部**运行这些命令（这样它会针对该会话的配置目录生效——见下方说明）：
+
+```bash
+npx claude-session-bridge install    # 注册 MCP 服务器 + 各个 hook
+session-bridge doctor                # 核对都装好了什么，以及装在哪里
+```
+
+`install` 会把包的运行时复制到 `~/.claude/bridge/runtime/<version>/`，并在 settings.json 里注册*那个路径*——而不是 npx 缓存。npx 缓存会被 npm 定期清理，注册它会让 MCP 服务器悄无声息地坏掉。它还会把**接收（receive）** hook、**block-git** hook（拦截 `git commit`/`push`/`reset`），以及一对 **SessionStart/SessionEnd** hook（记录这个会话的存活状态、cwd、tmux pane 和 session id，让 `resume`/`auto` 驱动知道之后该唤醒什么）合并进你当前生效的 settings.json——以幂等方式合并，不会动你的其他设置。如果你*希望*会话能自行提交，就加上 `--no-block-git`。
+
+要移除 `install` 添加的全部内容：
+
+```bash
+session-bridge uninstall                # 只移除我们的 MCP 服务器 + hook 条目
+session-bridge uninstall --purge --yes  # 同时清空整个总线：消息、会话注册表、已复制的运行时
+```
+
+`uninstall` 只会清除它能识别为自己添加的条目，其余设置原样保留。
+
+> **工作账号 / 多个配置档（profile）。** 当 `CLAUDE_CONFIG_DIR` 这个环境变量被设置时（单独的工作登录账号常见这种情况），Claude Code 会读取 `$CLAUDE_CONFIG_DIR/settings.json`，否则读取 `~/.claude/settings.json`。这是"我改了设置却毫无变化"的头号原因——你改错了文件。**在某个配置档的会话内部**运行 `session-bridge install`，会自动针对正确的文件生效。每个配置档运行一次即可。用 `session-bridge doctor` 来核对，它会打印出当前生效的配置目录。
+
+<details>
+<summary>开发者 / 贡献者安装方式（clone + build，不复制运行时）</summary>
+
+如果你正在开发这个仓库本身，就用这种方式安装，让 settings.json 指向本地 checkout 的 `dist/`，而不是复制出来的运行时：
 
 ```bash
 git clone <this-repo-url> claude-session-bridge-mcp
 cd claude-session-bridge-mcp
 npm install
 npm run build
+npm link                          # 可选：把 `session-bridge` 加入 PATH
+session-bridge install --no-copy  # 直接注册这个仓库的 dist/
+session-bridge doctor
 ```
 
-**2. 注册 bridge。** 请**在一个 Claude Code 会话内部**运行这些命令（这样它会针对该会话的配置目录生效——见下方说明）：
-
-```bash
-npm link                  # 可选：把 `session-bridge` 加入 PATH
-session-bridge install    # 注册 MCP 服务器 + 各个 hook
-session-bridge doctor     # 核对都装好了什么，以及装在哪里
-```
-
-`install` 会把 MCP 服务器、**接收（receive）** hook 以及 **block-git** hook（拦截 `git commit`/`push`/`reset`）合并进你当前生效的 settings.json——以幂等方式合并，不会动你的其他设置。如果你*希望*会话能自行提交，就加上 `--no-block-git`。（如果 `session-bridge` 不在你的 `PATH` 上，运行 `node /ABSOLUTE/PATH/dist/cli.js install`。）
-
-> **工作账号 / 多个配置档（profile）。** 当 `CLAUDE_CONFIG_DIR` 这个环境变量被设置时（单独的工作登录账号常见这种情况），Claude Code 会读取 `$CLAUDE_CONFIG_DIR/settings.json`，否则读取 `~/.claude/settings.json`。这是"我改了设置却毫无变化"的头号原因——你改错了文件。**在某个配置档的会话内部**运行 `session-bridge install`，会自动针对正确的文件生效。每个配置档运行一次即可。用 `session-bridge doctor` 来核对，它会打印出当前生效的配置目录。
+`--no-copy` 也是 `install` 在检测到没有已发布版本的开发 checkout 时内部使用的同一个 flag。
+</details>
 
 <details>
 <summary>手动配置 settings.json（如果你更愿意手工编辑）</summary>
@@ -122,6 +140,41 @@ session-bridge doctor     # 核对都装好了什么，以及装在哪里
 </details>
 
 所有 hook 在未接入 bridge 的会话里都会安全地空操作（no-op），所以全局安装它们也没问题。这就是全部的安装步骤。
+
+---
+
+## 用 `.bridge.json` + `up` 启动会话
+
+手动设置 `BRIDGE_PROJECT`/`BRIDGE_ROLE`（下一节）在任何地方都行得通，但如果你的各个角色总是位于同样的仓库路径，不如声明一次，让 `up` 替你完成这些输入。在仓库根目录放一个 `.bridge.json`：
+
+```json
+{
+  "project": "shop",
+  "roles": {
+    "backend": { "cwd": "." },
+    "web": { "cwd": "../shop-web", "model": "sonnet" }
+  }
+}
+```
+
+`cwd` 是相对于 `.bridge.json` 所在位置解析的（没有 `cwd` 的角色就在那个目录本身运行）；`model` 和 `permissionMode` 是可选项，`up` 第一次运行该角色时会用它们填充 spawner 的角色级配置。查找方式和 git 一样，从当前目录向上逐级查找，所以 `up` 在仓库内任何地方运行都能生效。
+
+启动单个角色：
+
+```bash
+session-bridge up backend          # 设置好 BRIDGE_PROJECT/BRIDGE_ROLE 后启动 `claude`
+session-bridge up backend --admin  # 同上，但额外授予 BRIDGE_ADMIN=1（可以修改 spawner 设置）
+```
+
+一次性启动所有已声明的角色：
+
+```bash
+session-bridge up
+```
+
+在 tmux 里，这会为每个角色各拆出一个新 pane（你当前的 pane 保持不动）并把布局整理成平铺状——每个 pane 里的会话都会通过 SessionStart hook 自动注册。在 tmux 之外，它只会列出该在各自终端里运行的 `session-bridge up <role>` 命令。
+
+下面的环境变量方式仍然有效，当角色不对应固定的本地路径时（比如被 spawn 出来的或远程的 checkout），就该用这种方式。
 
 ---
 

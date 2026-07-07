@@ -34,6 +34,7 @@
 - [イメージで理解する](#イメージで理解する)
 - [必要なもの](#必要なもの)
 - [インストール（最初の1回だけ）](#インストール最初の1回だけ)
+- [`.bridge.json` + `up` でセッションを起動する](#bridgejson--up-でセッションを起動する)
 - [2つのセッションをつなぐ](#2つのセッションをつなぐ)
   - [変数を設定する2つの方法](#変数を設定する2つの方法)
   - [tmux を使う](#tmux-を使う)
@@ -89,29 +90,35 @@
 これは**1回だけ**行います。その後はこれらのファイルを編集することは二度とありません。
 セッションごとに変わるのは2つの環境変数だけです（次のセクションで説明します）。
 
-**1. コードを取得してビルドします。**
+**推奨：`npx` でインストール — clone 不要。** これは **Claude Code セッションの中で**
+実行してください（そうすると、そのセッションの設定ディレクトリが対象になります。
+下の注記を参照）。
 
 ```bash
-git clone <this-repo-url> claude-session-bridge-mcp
-cd claude-session-bridge-mcp
-npm install
-npm run build
+npx claude-session-bridge install    # MCP サーバーとフックを登録します
+session-bridge doctor                # 何がどこに設定されたかを確認します
 ```
 
-**2. ブリッジを登録します。** これは **Claude Code セッションの中で**実行してください
-（そうすると、そのセッションの設定ディレクトリが対象になります。下の注記を参照）。
+`install` はパッケージのランタイムを `~/.claude/bridge/runtime/<version>/` に
+コピーし、settings.json には*その*パスを登録します — npx キャッシュではありません。
+npx キャッシュは npm が定期的に整理するため、それを登録すると MCP サーバーが
+静かに壊れてしまいます。あわせて **受信（receive）**フック、**block-git** フック
+（`git commit`／`push`／`reset` をブロック）、そして **SessionStart/SessionEnd**
+フックのペア（このセッションの生存状態・cwd・tmux ペイン・session id を記録し、
+`resume`／`auto` ドライバーが後で何を起こすべきか分かるようにします）を、あなたの
+有効な settings.json にマージします。冪等（べきとう）に動作し、他の設定には
+手を触れません。セッション自身がコミットすることを*許可したい*場合は
+`--no-block-git` を付けてください。
+
+`install` が追加したものをすべて削除するには：
 
 ```bash
-npm link                  # 任意：`session-bridge` を PATH に登録します
-session-bridge install    # MCP サーバーとフックを登録します
-session-bridge doctor     # 何がどこに設定されたかを確認します
+session-bridge uninstall                # 私たちの MCP サーバー＋フック項目だけを削除
+session-bridge uninstall --purge --yes  # バス全体も削除：メッセージ、セッションレジストリ、コピーされたランタイム
 ```
 
-`install` は、MCP サーバー、**受信（receive）**フック、そして **block-git** フック
-（`git commit`／`push`／`reset` をブロックします）を、あなたの有効な settings.json に
-マージします。冪等（べきとう）に動作し、他の設定には手を触れません。セッション自身が
-コミットすることを*許可したい*場合は `--no-block-git` を付けてください。（`session-bridge`
-が `PATH` にない場合は `node /ABSOLUTE/PATH/dist/cli.js install` を実行してください。）
+`uninstall` は自分が追加したと認識できる項目だけを取り除き、それ以外の設定は
+そのまま残します。
 
 > **仕事用アカウント／複数プロファイルについて。** Claude Code は、環境変数
 > `CLAUDE_CONFIG_DIR` が設定されている場合は `$CLAUDE_CONFIG_DIR/settings.json` を
@@ -121,6 +128,26 @@ session-bridge doctor     # 何がどこに設定されたかを確認します
 > **そのプロファイルのセッションの中で** `session-bridge install` を実行すれば、正しい
 > ファイルが自動的に対象になります。プロファイルごとに1回ずつ実行してください。
 > `session-bridge doctor` で確認できます。これは有効な設定ディレクトリを表示します。
+
+<details>
+<summary>開発者／コントリビューター向けインストール（clone + build、ランタイムコピーなし）</summary>
+
+このリポジトリ自体を開発している場合は、settings.json がコピーされたランタイムではなく
+ローカル checkout の `dist/` を指すよう、こちらでインストールしてください。
+
+```bash
+git clone <this-repo-url> claude-session-bridge-mcp
+cd claude-session-bridge-mcp
+npm install
+npm run build
+npm link                          # 任意：`session-bridge` を PATH に登録します
+session-bridge install --no-copy  # このリポジトリの dist/ を直接登録します
+session-bridge doctor
+```
+
+`--no-copy` は、`install` が公開バージョンのない開発 checkout を検出したときに
+内部で使うフラグと同じものです。
+</details>
 
 <details>
 <summary>手動での settings.json 設定（自分で編集したい場合）</summary>
@@ -151,6 +178,51 @@ session-bridge doctor     # 何がどこに設定されたかを確認します
 
 すべてのフックは、ブリッジを使っていないセッションでは安全に何もしません。そのため、
 グローバルにインストールしても問題ありません。セットアップは以上ですべてです。
+
+---
+
+## `.bridge.json` + `up` でセッションを起動する
+
+`BRIDGE_PROJECT`／`BRIDGE_ROLE` を手動で設定する方法（次のセクション）はどこでも
+使えますが、ロールがいつも同じリポジトリのパスにあるなら、一度だけ宣言しておいて
+`up` にタイピングを任せられます。リポジトリのルートに `.bridge.json` を置いてください。
+
+```json
+{
+  "project": "shop",
+  "roles": {
+    "backend": { "cwd": "." },
+    "web": { "cwd": "../shop-web", "model": "sonnet" }
+  }
+}
+```
+
+`cwd` は `.bridge.json` の場所を基準に解決されます（`cwd` のないロールはその
+ディレクトリ自体で実行されます）。`model` と `permissionMode` は任意で、`up` が
+そのロールを初めて実行するときにスポナーのロールごとの設定を埋めます。探索は
+git と同様に現在のディレクトリから上に向かって行われるため、`up` はリポジトリ内
+どこからでも動作します。
+
+ロールを1つ起動する：
+
+```bash
+session-bridge up backend          # BRIDGE_PROJECT/BRIDGE_ROLE を設定して `claude` を起動
+session-bridge up backend --admin  # 同上だが BRIDGE_ADMIN=1 を付与（スポナー設定を変更可能）
+```
+
+宣言済みのロールを全部一度に起動する：
+
+```bash
+session-bridge up
+```
+
+tmux 内では、ロールごとに新しいペインを1つずつ分割し（現在のペインはそのまま）、
+レイアウトをタイル状に整えます — 各ペインのセッションは SessionStart フック経由で
+自動登録されます。tmux の外では、各自のターミナルで実行すべき
+`session-bridge up <role>` コマンドを一覧表示します。
+
+下記の環境変数方式も引き続き動作し、ロールが固定のローカルパスに対応していない
+場合（例：スポーンされた／リモートの checkout）はこちらが適切です。
 
 ---
 
