@@ -9,6 +9,9 @@
  *   BRIDGE_PROJECT, BRIDGE_ROLE   (required)
  *   BRIDGE_ROOT                   (optional, default ~/.claude/bridge)
  */
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -30,6 +33,10 @@ import {
   setRoleField,
 } from "./config.js";
 
+const pkg = JSON.parse(
+  readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "package.json"), "utf8"),
+);
+
 const me = identity();
 register(me);
 registerSession(me); // record this session's full state (cwd/live/pane) for the spawner
@@ -41,7 +48,7 @@ const isAdmin = process.env.BRIDGE_ADMIN === "1";
 
 const server = new McpServer({
   name: "session-bridge",
-  version: "0.1.0",
+  version: pkg.version,
 });
 
 function text(value: unknown) {
