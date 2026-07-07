@@ -13,7 +13,7 @@ function main(): void {
   if (!me) process.exit(0); // not a bridged session — do nothing
 
   register(me);
-  registerSession(me); // keep this session's tmux pane registration fresh
+  registerSession(me); // keep this session's registry record (cwd/live/pane) fresh
   const messages = recv(me);
   if (messages.length === 0) process.exit(0);
 

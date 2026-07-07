@@ -35,6 +35,7 @@ loop guards) and change every setting from inside Claude.
 - [How to picture it](#how-to-picture-it)
 - [Requirements](#requirements)
 - [Install (one time)](#install-one-time)
+- [Starting sessions with `.bridge.json` + `up`](#starting-sessions-with-bridgejson--up)
 - [Connect two sessions](#connect-two-sessions)
   - [Two ways to set the variables](#two-ways-to-set-the-variables)
   - [Using tmux](#using-tmux)
@@ -42,7 +43,7 @@ loop guards) and change every setting from inside Claude.
 - [Roles are just labels](#roles-are-just-labels)
 - [Run several projects at once](#run-several-projects-at-once)
 - [Auto mode: the event spawner](#auto-mode-the-event-spawner)
-  - [Two drivers: tmux vs spawn](#two-drivers-tmux-vs-spawn)
+  - [Drivers: auto / tmux / resume / spawn](#drivers-auto--tmux--resume--spawn)
   - [Configure and run](#configure-and-run)
   - [Safety rails](#safety-rails)
   - [Sensitive roles are off by default](#sensitive-roles-are-off-by-default)
@@ -79,8 +80,10 @@ name *is* connecting them.
 
 - **Node.js 18+** — check with `node --version`
 - **Claude Code** (the `claude` command) — check with `claude --version`
-- **tmux** — recommended; the default auto-mode driver drives your live sessions
-  through it. (Not needed if you only use the bus, or the `spawn` driver.)
+- **tmux** — optional. The default `auto` driver uses it to reach a role's
+  live pane when one is open, but doesn't require it: without tmux, `auto`
+  falls back to resuming or spawning a headless session instead. Only the
+  `tmux` driver itself (forcing live-pane-only wakes) needs tmux installed.
 
 ---
 
@@ -89,29 +92,34 @@ name *is* connecting them.
 You do this **once.** Afterward you never edit these files again — the only
 thing that changes per session is two environment variables (explained next).
 
-**1. Get the code and build it.**
+**Recommended: install via `npx`, no clone needed.** Run this **inside a
+Claude Code session** (so it targets that session's config dir — see the
+note below):
 
 ```bash
-git clone <this-repo-url> claude-session-bridge-mcp
-cd claude-session-bridge-mcp
-npm install
-npm run build
+npx claude-session-bridge install    # registers the MCP server + hooks
+session-bridge doctor                # verify what's set up, and where
 ```
 
-**2. Register the bridge.** Run this **inside a Claude Code session** (so it
-targets that session's config dir — see the note):
+`install` copies the package runtime to `~/.claude/bridge/runtime/<version>/`
+and registers *that* path in settings.json — not the npx cache, which npm
+prunes periodically and would silently break the MCP server. It also merges
+the **receive** hook, the **block-git** hook (blocks `git commit`/`push`/
+`reset`), and a **SessionStart/SessionEnd** hook pair (records this session's
+live status, cwd, tmux pane, and session id — so the `resume`/`auto` drivers
+know what to wake later) into your active settings.json — idempotently,
+without touching your other settings. Add `--no-block-git` if you *want*
+sessions to commit on their own.
+
+To remove everything `install` added:
 
 ```bash
-npm link                  # optional: puts `session-bridge` on PATH
-session-bridge install    # registers the MCP server + hooks
-session-bridge doctor     # verify what's set up, and where
+session-bridge uninstall              # removes our MCP server + hook entries only
+session-bridge uninstall --purge --yes  # also wipes the bus: messages, session registry, runtime copies
 ```
 
-`install` merges the MCP server, the **receive** hook, and the **block-git**
-hook (blocks `git commit`/`push`/`reset`) into your active settings.json —
-idempotently, without touching your other settings. Add `--no-block-git` if you
-*want* sessions to commit on their own. (If `session-bridge` isn't on your
-`PATH`, run `node /ABSOLUTE/PATH/dist/cli.js install`.)
+`uninstall` leaves every other setting untouched — it only strips entries it
+recognizes as its own.
 
 > **Work accounts / multiple profiles.** Claude Code reads
 > `$CLAUDE_CONFIG_DIR/settings.json` when that env var is set (common for a
@@ -120,6 +128,26 @@ idempotently, without touching your other settings. Add `--no-block-git` if you
 > Running `session-bridge install` **inside a session of a given profile**
 > targets the correct file automatically. Run it once per profile. Check with
 > `session-bridge doctor`, which prints the active config dir.
+
+<details>
+<summary>Developer / contributor install (clone + build, no runtime copy)</summary>
+
+If you're working on this repo itself, install from your local checkout
+instead so settings.json points at your `dist/`, not a copied runtime:
+
+```bash
+git clone <this-repo-url> claude-session-bridge-mcp
+cd claude-session-bridge-mcp
+npm install
+npm run build
+npm link                          # optional: puts `session-bridge` on PATH
+session-bridge install --no-copy  # registers this repo's dist/ directly
+session-bridge doctor
+```
+
+`--no-copy` is also the flag `install` uses internally when it detects a dev
+checkout without a published version to copy from.
+</details>
 
 <details>
 <summary>Manual settings.json (if you'd rather edit by hand)</summary>
@@ -150,6 +178,51 @@ Add to the right settings.json (replace `/ABSOLUTE/PATH`):
 
 All hooks no-op safely in non-bridged sessions, so they're fine installed
 globally. That's the whole setup.
+
+---
+
+## Starting sessions with `.bridge.json` + `up`
+
+Setting `BRIDGE_PROJECT`/`BRIDGE_ROLE` by hand (next section) works anywhere,
+but if your roles always live in the same repo paths, declare them once and
+let `up` do the typing. Drop a `.bridge.json` in your repo root:
+
+```json
+{
+  "project": "shop",
+  "roles": {
+    "backend": { "cwd": "." },
+    "web": { "cwd": "../shop-web", "model": "sonnet" }
+  }
+}
+```
+
+`cwd` is resolved relative to the `.bridge.json` location (a role without it
+runs in that same directory); `model` and `permissionMode` are optional and
+seed the spawner's per-role config the first time `up` runs that role.
+Discovery walks up from your current directory like git does, so `up` works
+from anywhere inside the repo.
+
+Launch one role:
+
+```bash
+session-bridge up backend          # spawns `claude` with BRIDGE_PROJECT/BRIDGE_ROLE set
+session-bridge up backend --admin  # same, but grants BRIDGE_ADMIN=1 (can change spawner settings)
+```
+
+Launch every declared role at once:
+
+```bash
+session-bridge up
+```
+
+Inside tmux, this splits one new pane per role (your current pane is left
+alone) and tiles the layout — each pane's session auto-registers via the
+SessionStart hook. Outside tmux, it just lists the `session-bridge up <role>`
+commands to run in your own terminals.
+
+The env-var method below still works and is the right choice when roles
+don't map to fixed local paths (e.g. spawned/remote checkouts).
 
 ---
 
@@ -215,9 +288,12 @@ tmux
  └ pane 3:  BRIDGE_PROJECT=blog BRIDGE_ROLE=backend  claude   ← different room
 ```
 
-tmux matters most for **auto mode**: the default driver wakes these live panes
-automatically (see [the spawner](#auto-mode-the-event-spawner)). A session
-launched inside tmux registers its pane on its own — no manual setup.
+tmux matters most for **auto mode**: when a pane is open, the `auto` (default)
+and `tmux` drivers wake it directly (see [the spawner](#auto-mode-the-event-spawner)).
+A session launched inside tmux registers its pane on its own via the
+SessionStart hook — no manual setup. Skip tmux entirely and `auto` still
+automates things; it just resumes or spawns a headless session instead of
+nudging a live pane.
 
 > If you use `export` (Way B) in a pane and later launch a *different* project's
 > `claude` in that **same** pane, the old `export` lingers. Prefer Way A inside
@@ -298,34 +374,47 @@ that removes that step: when a role receives a message, the spawner **wakes that
 role automatically** to act on it, so the sides can ping-pong with no human in
 between. You run it in its own terminal; it's opt-in and easy to turn off.
 
-### Two drivers: tmux vs spawn
+### Drivers: auto / tmux / resume / spawn
 
 The **driver** decides *how* a role is woken:
 
-| | **tmux** (default) | **spawn** |
-|---|---|---|
-| What it does | Types into your **already-open live session** (`tmux send-keys`) | Launches a **fresh `claude -p`** process per event |
-| Session | The same one continues (keeps context) | A new session each time |
-| Visible? | Yes — you watch it in the pane | Background (logs only) |
-| Uses `claude -p`? | **No** | Yes |
-| Needs tmux? | Yes | No |
+| | **auto** (default) | **tmux** | **resume** | **spawn** |
+|---|---|---|---|---|
+| What it does | Per role: live tmux pane → nudge it; else a stored session id → resume it headlessly; else fresh spawn (its returned session id is stored, so the *next* wake resumes) | Types into your **already-open live session** (`tmux send-keys`) | Headless `claude -p --resume <id>` — continues the same conversation (falls back to a fresh spawn if no id is on record yet) | Fresh `claude -p` process every event, always |
+| Context | Preserved, whichever path it takes | Preserved — the same live session continues | Preserved — same conversation | None — the spawn driver never resumes, even once an id exists |
+| Uses `claude -p`? | Only when it falls back to resume/spawn | No | Yes | Yes |
+| Needs tmux? | No — uses it when a live pane is registered, works fine without | Yes | No | No |
 
-Analogy: **tmux** taps an employee already at their desk; **spawn** hires a new
-temp for each task.
+One rule `resume` shares with `auto`: neither ever resumes a session that is
+**currently open interactively** — resuming a live conversation from the side
+would clash with it, so those messages just arrive via the recv hook on that
+session's next turn.
 
-Why tmux is the default: it orchestrates the *open* sessions you're already
-working in, keeps their context, lets you watch and interrupt, and **doesn't use
-`claude -p`** (so it's unaffected by changes to headless/SDK billing). Use
-`spawn` when you can't run tmux or want isolated one-shot runs.
+Analogy: **tmux** taps an employee already at their desk; **resume** calls a
+contractor back and hands them the file they left off on; **spawn** hires a new
+temp who starts from scratch every time. **auto** is the dispatcher — try the
+desk, then the returning contractor, then a new temp — and it remembers who to
+call next time.
+
+Why `auto` is the default: it gets tmux's benefits (watch, interrupt, no
+`claude -p`) whenever a pane is open, and falls back to a *continuing* headless
+conversation — not a cold start — when it isn't. tmux is no longer required to
+get context-preserving automation. Pick one of the other drivers only if you
+want a single behavior everywhere: `tmux` to force live-pane-only (skip roles
+with no open pane), `resume` to always continue headlessly, `spawn` for a
+guaranteed clean slate on every wake.
 
 ### Configure and run
 
-A role is only auto-woken once it's set up — out of the box the spawner does
-nothing, so you opt in role by role:
+A role is auto-woken once it has a target — either a configured `cwd`, or a
+session record left behind by any bridged session that has run there before
+(hooks installed is enough; no explicit `spawner set` required):
 
 ```bash
-# tmux driver: just open the role's session inside tmux — its pane auto-registers.
-# spawn driver: tell it where the role's code lives:
+# tmux / auto drivers: just open the role's session inside tmux — its pane
+#   (and session id) auto-register via the SessionStart hook.
+# resume / spawn drivers, or auto with no pane open yet: tell it where the
+#   role's code lives:
 session-bridge spawner set shop backend cwd=/path/to/backend
 
 session-bridge spawner on              # enable globally
@@ -333,6 +422,10 @@ session-bridge spawner off shop        # ...or per project
 session-bridge spawner off shop web    # ...or one role
 session-bridge spawner status          # inspect current config
 ```
+
+(`resume`/`auto` can also pick up `cwd` automatically from a role's session
+record once any session has run there — set it manually only for a role that's
+never been opened, or to force the `spawn` driver's target.)
 
 (`session-bridge` is the CLI installed with this package. If it's not on your
 `PATH`, run `node /ABSOLUTE/PATH/dist/cli.js spawner ...`.)
@@ -352,12 +445,13 @@ Config is re-read on every event, so `on`/`off` and other changes take effect
 
 | Rail | Default | What it does |
 |------|---------|--------------|
-| `maxHops` (loop guard) | 6 | A per-project chain counter caps consecutive auto-wakes, resetting after a quiet gap. Bounds runaway ping-pong (works for both drivers). |
+| `maxHops` (loop guard) | 6 | A per-project chain counter caps consecutive auto-wakes, resetting after a quiet gap. Bounds runaway ping-pong (works for every driver). |
 | `rateLimitPerMinute` | 12 | Max auto-wakes per role per minute. |
 | sensitive roles | `infra`, `qa` | Never auto-woken unless explicitly enabled — a misrouted message can't trigger a deploy. |
-| no auto-commit | on | `git commit`/`push`/`reset` blocked (see below). |
-| single-flight / cooldown | — | One live run per role at a time (spawn); a re-nudge cooldown (tmux). |
-| target required | — | A role with no live pane (tmux) or no cwd (spawn) is never woken. |
+| no auto-commit | on | `git commit`/`push`/`reset` blocked for headless drivers (spawn/resume, and auto whenever it wakes headlessly); live/tmux sessions need the block-git hook (see below). |
+| single-flight / cooldown | — | One live run per role at a time for headless wakes (spawn, resume, or auto's headless fallback); a re-nudge cooldown for tmux nudges (tmux driver, or auto's live-pane path). |
+| target required | — | The `tmux` driver never wakes a role with no live pane; `spawn`/`resume` (and auto's headless fallback) need a `cwd` from config or a prior session record, or the role is skipped. |
+| `staleSessionHours` | 24 | A live-flagged session record older than this is treated as crashed, so `resume`/`auto` may take it over instead of deferring to it. |
 
 ### Sensitive roles are off by default
 
@@ -384,10 +478,12 @@ change the list, edit `defaultOffRoles` in `<BRIDGE_ROOT>/spawner.config.json`.
 
 By default, auto-driven sessions can't commit. **Two layers** enforce it:
 
-1. **spawn driver:** sessions launch with
+1. **Headless drivers (spawn, resume — and auto whenever it falls back to
+   either):** every headless launch adds
    `--disallowed-tools "Bash(git commit:*)" "Bash(git push:*)" ...`. Deny rules
    beat allow/bypass, so the model physically can't commit.
-2. **tmux driver (live sessions):** those flags don't apply, so install the
+2. **Live sessions (tmux driver, or auto's live-pane path):** a live session's
+   turn isn't launched with `--disallowed-tools`, so install the
    **`block-git` PreToolUse hook** (in [Install](#install-one-time)). It denies
    `git commit`/`push`/`reset` in any session, however its turn was triggered.
 
@@ -398,8 +494,8 @@ By default, auto-driven sessions can't commit. **Two layers** enforce it:
 **If you WANT commit/push automation** (some people do), opt out:
 
 - Don't install the `block-git` hook, **and**
-- Remove git entries from `denyTools` (`session-bridge spawner` config) for the
-  spawn driver.
+- Remove git entries from `denyTools` (`session-bridge spawner` config) — it
+  applies to every headless launch (spawn and resume alike).
 - Or narrow what's blocked with `BRIDGE_BLOCK_GIT` (a regex; e.g. allow commit
   but still block push).
 
@@ -452,7 +548,7 @@ BRIDGE_PROJECT=shop BRIDGE_ROLE=control BRIDGE_ADMIN=1 claude
 /mcp__session-bridge__show-config       show current settings
 /mcp__session-bridge__set-mode          project, role, auto|manual
 /mcp__session-bridge__configure-role    cwd / model / tmuxTarget
-/mcp__session-bridge__set-driver        tmux | spawn
+/mcp__session-bridge__set-driver        auto | tmux | resume | spawn
 /mcp__session-bridge__automation        on | off  (master switch)
 /mcp__session-bridge__set-limits        maxHops / rateLimitPerMinute
 ```
@@ -511,7 +607,7 @@ session-bridge spawner run [--replay]
 | `BRIDGE_BLOCK_GIT` | no | `commit\|push\|reset` | Regex of git ops the block-git hook denies |
 | `BRIDGE_AUTOSEND` | no | off | `1` enables the Stop auto-send hook |
 | `BRIDGE_SEND_TO` | no | `*` | Default recipient for auto-send |
-| `BRIDGE_HOP` | no | `0` | Loop-guard hop (set by the spawn driver) |
+| `BRIDGE_HOP` | no | `0` | Loop-guard hop (set on every headless launch — spawn or resume) |
 
 ### Optional: auto-send every turn
 
@@ -530,7 +626,10 @@ Messages and config are plain files under `BRIDGE_ROOT`:
   <project>/
     <role>.inbox.jsonl         append-only log of messages for that role
     .cursors/<role>.cursor     how many messages that role has read
-    .sessions/<role>.pane      tmux pane id, for the tmux driver to find it
+    .sessions/<role>.json      session record — id/cwd/tmux pane/live flag,
+                                kept fresh by the SessionStart/SessionEnd hooks;
+                                the tmux/resume/auto drivers read it to find
+                                a live pane or a session id to resume
 ```
 
 `bridge_send` appends to the recipient's inbox. The receive hook reads your

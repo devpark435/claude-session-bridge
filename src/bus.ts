@@ -15,6 +15,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -103,23 +104,85 @@ function sessionsDir(project: string): string {
   return join(projectDir(project), ".sessions");
 }
 
-/**
- * Record this session's tmux pane id (from $TMUX_PANE) so the spawner's tmux
- * driver can find the live session to drive. No-op outside tmux.
- */
-export function registerSession(me: Identity): void {
-  const pane = process.env.TMUX_PANE;
-  if (!pane) return;
-  ensureDir(sessionsDir(me.project));
-  writeFileSync(join(sessionsDir(me.project), `${me.role}.pane`), pane.trim());
+export interface SessionRecord {
+  sessionId?: string;
+  cwd?: string;
+  tmuxPane?: string;
+  live?: boolean;
+  updatedAt?: number;
 }
 
-/** The tmux pane id registered for a role's live session, or null. */
+function sessionRecordPath(project: string, role: string): string {
+  return join(sessionsDir(project), `${role}.json`);
+}
+
+/** The role's session record (id/cwd/pane/liveness), or null if never seen. */
+export function getSessionRecord(
+  project: string,
+  role: string,
+): SessionRecord | null {
+  const p = sessionRecordPath(project, role);
+  if (!existsSync(p)) return null;
+  try {
+    return JSON.parse(readFileSync(p, "utf8")) as SessionRecord;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Merge a patch into the role's session record. A `null`/`undefined` value
+ * deletes that key. `updatedAt` is stamped on every write — it doubles as the
+ * staleness signal for the resume driver.
+ */
+export function updateSessionRecord(
+  project: string,
+  role: string,
+  patch: Record<string, unknown>,
+): SessionRecord {
+  ensureDir(sessionsDir(project));
+  const cur = (getSessionRecord(project, role) || {}) as Record<string, unknown>;
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === null || v === undefined) delete cur[k];
+    else cur[k] = v;
+  }
+  cur.updatedAt = Date.now();
+  writeFileSync(sessionRecordPath(project, role), JSON.stringify(cur, null, 2));
+  return cur as SessionRecord;
+}
+
+/**
+ * Record this live session in the registry: cwd always, tmux pane when inside
+ * tmux, session id when the environment provides one. Called by the MCP server
+ * and the recv hook, so a working session keeps its record fresh.
+ */
+export function registerSession(me: Identity): void {
+  const patch: Record<string, unknown> = { cwd: process.cwd(), live: true };
+  if (process.env.TMUX_PANE) patch.tmuxPane = process.env.TMUX_PANE.trim();
+  if (me.session) patch.sessionId = me.session;
+  updateSessionRecord(me.project, me.role, patch);
+}
+
+/** The tmux pane registered for a role's live session, or null. */
 export function getSessionPane(project: string, role: string): string | null {
+  const rec = getSessionRecord(project, role);
+  if (rec?.tmuxPane) return rec.tmuxPane;
+  // legacy pre-v0.2 registration: a bare `<role>.pane` file
   const p = join(sessionsDir(project), `${role}.pane`);
   if (!existsSync(p)) return null;
   const v = readFileSync(p, "utf8").trim();
   return v || null;
+}
+
+/** Drop a role's pane registration entirely: record field AND legacy file. */
+export function forgetSessionPane(project: string, role: string): void {
+  updateSessionRecord(project, role, { tmuxPane: null });
+  const p = join(sessionsDir(project), `${role}.pane`);
+  try {
+    unlinkSync(p);
+  } catch {
+    // never existed — fine
+  }
 }
 
 /**

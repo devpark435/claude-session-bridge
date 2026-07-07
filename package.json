@@ -1,6 +1,6 @@
 {
   "name": "claude-session-bridge",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "MCP message bus that bridges multiple Claude Code sessions (frontend / backend / infra) within a project. Send results from one session, auto-receive them in another.",
   "type": "module",
   "repository": {
@@ -26,8 +26,14 @@
     "prepare": "npm run build",
     "test": "BRIDGE_ROOT=$(mktemp -d) node test/e2e.mjs",
     "test:config": "BRIDGE_ROOT=$(mktemp -d) node test/config-test.mjs",
+    "test:registry": "BRIDGE_ROOT=$(mktemp -d) node test/registry-test.mjs",
+    "test:install": "BRIDGE_ROOT=$(mktemp -d) node test/install-test.mjs",
     "test:prompts": "BRIDGE_ROOT=$(mktemp -d) node test/prompts-test.mjs",
+    "test:project": "BRIDGE_ROOT=$(mktemp -d) node test/project-test.mjs",
+    "test:up": "bash test/up-test.sh",
     "test:spawner": "bash test/spawner-test.sh",
+    "test:resume": "bash test/resume-test.sh",
+    "test:resume-fail": "bash test/resume-fail-test.sh",
     "test:tmux": "bash test/tmux-test.sh",
     "test:tmux-live": "bash test/real-tmux-demo.sh",
     "demo": "bash test/watch-demo.sh",

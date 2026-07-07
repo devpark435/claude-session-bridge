@@ -9,6 +9,9 @@
  *   BRIDGE_PROJECT, BRIDGE_ROLE   (required)
  *   BRIDGE_ROOT                   (optional, default ~/.claude/bridge)
  */
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -30,9 +33,13 @@ import {
   setRoleField,
 } from "./config.js";
 
+const pkg = JSON.parse(
+  readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "package.json"), "utf8"),
+);
+
 const me = identity();
 register(me);
-registerSession(me); // record tmux pane (if any) for the spawner's tmux driver
+registerSession(me); // record this session's full state (cwd/live/pane) for the spawner
 
 // Config-write tools are gated: only sessions launched with BRIDGE_ADMIN=1 may
 // change automation settings. Auto-driven (spawned/woken) sessions don't have
@@ -41,7 +48,7 @@ const isAdmin = process.env.BRIDGE_ADMIN === "1";
 
 const server = new McpServer({
   name: "session-bridge",
-  version: "0.1.0",
+  version: pkg.version,
 });
 
 function text(value: unknown) {
@@ -225,7 +232,7 @@ server.registerTool(
       "Change global automation knobs. Admin session only. Takes effect live (the daemon re-reads config each event).",
     inputSchema: {
       enabled: z.boolean().optional().describe("Master on/off for auto-waking"),
-      driver: z.enum(["tmux", "spawn"]).optional(),
+      driver: z.enum(["tmux", "spawn", "resume", "auto"]).optional(),
       maxHops: z.number().int().positive().optional().describe("Loop-guard cap"),
       rateLimitPerMinute: z.number().int().positive().optional(),
       idleResetSeconds: z.number().int().positive().optional(),
@@ -335,13 +342,15 @@ server.registerPrompt(
   {
     title: "Session Bridge: set wake driver",
     description:
-      'Choose how sessions are woken: "tmux" (drive live sessions) or "spawn" (headless claude -p). Admin only.',
-    argsSchema: { driver: z.string().describe('"tmux" or "spawn"') },
+      'Choose how sessions are woken: "auto" (recommended), "tmux", "resume", or "spawn".',
+    argsSchema: { driver: z.string().describe('"auto", "tmux", "resume", or "spawn"') },
   },
   ({ driver }) => {
     if (!isAdmin) return promptText(notAdminMsg);
-    if (driver !== "tmux" && driver !== "spawn")
-      return promptText(`❌ driver must be "tmux" or "spawn" (got "${driver}"). Tell the user.`);
+    if (!["tmux", "spawn", "resume", "auto"].includes(driver))
+      return promptText(
+        `❌ driver must be "auto", "tmux", "resume", or "spawn" (got "${driver}").`,
+      );
     const { cfg } = setGlobals(loadConfig(), { driver });
     saveConfig(cfg);
     return promptText(`✅ Session Bridge: driver is now ${driver}. Confirm to the user.`);
